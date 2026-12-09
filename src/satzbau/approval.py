@@ -34,7 +34,8 @@ mismatch | unavailable` - is independent of the approval: an approval stays
 an approval; whether its evidence still holds is reported beside it.
 
 A seal establishes the integrity of recorded content - not clinical truth,
-and not the approver's identity (declared, not checked, until D19).
+and not the approver's identity: every result of `verify` says
+`identity: "declared, not checked"` until identities are checked (D19).
 """
 
 import hashlib
@@ -129,7 +130,9 @@ def receipt(doc: Document, approval_id: str) -> Optional[Dict[str, Any]]:
 
 async def seal(doc: Document, approval_id: str, adapter: GleitzeitAdapter) -> Dict[str, Any]:
     """Seal an approval's manifest in a Gleitzeit run and record the receipt.
-    Idempotent: an existing receipt is returned; an existing run is reused."""
+    Idempotent: an existing receipt is returned; an existing run is reused.
+    The receipt records that sealing happened - it is **not** a verification:
+    whether the seal still holds is `verify()`."""
     check_id("review", approval_id)
     done = receipt(doc, approval_id)
     if done:
@@ -158,7 +161,11 @@ async def verify(doc: Document, approval_id: str, adapter: Optional[GleitzeitAda
     except (ApprovalError, ReviewError, KeyError, ValueError) as e:
         return dict(out, approved=False, seal="unavailable", problems=[f"approval not reconstructable: {e}"])
     recomputed = canonical.digest(m)
-    out.update(revision=m["revision"], review_head=m["review_head"], recomputed_digest=recomputed)
+    rec = _approval_record(doc, approval_id)
+    out.update(revision=m["revision"], review_head=m["review_head"], recomputed_digest=recomputed,
+               approver=rec["reviewer"],
+               # the seal proves what was recorded, not who recorded it (D19)
+               identity="checked" if rec.get("reviewer_checked") else "declared, not checked")
     if sources is not None:
         out["sources"] = {}
         for d in m["sources"]:

@@ -19,7 +19,7 @@ A review names exact things, so it never silently applies to changed content:
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from . import canonical
 from .decisions import MAIN, DecisionError, head, state_at
@@ -103,21 +103,25 @@ def review(doc: Document, review_id: str, target: Dict[str, Any], decision: str,
     The same id again with the same content returns the recorded review."""
     check_id("review", review_id)
     kind = "human" if reviewer.kind == "human" else "machine"
-    _check_target(doc, target, kind, decision)
     body = {"id": review_id, "target": target, "decision": decision, "kind": kind,
             "reviewer": reviewer.id, "reviewer_checked": reviewer.checked, "reason": reason}
     return append(doc, f"reviews/{review_id}.json", body, f"Review {review_id}: {decision}",
-                  {"Satzbau-Kind": "review", "Satzbau-Review": review_id}, reviewer.id, when, numbered=True)
+                  {"Satzbau-Kind": "review", "Satzbau-Review": review_id}, reviewer.id, when, numbered=True,
+                  check=lambda: _check_target(doc, target, kind, decision))
 
 
 def append(doc: Document, path: str, body: Dict[str, Any], summary: str, trailers: Dict[str, str],
            actor: str, when: Optional[int] = None, numbered: bool = False,
-           key: str = "Satzbau-Review") -> Recorded:
+           key: str = "Satzbau-Review", check: Optional[Callable[[], None]] = None) -> Recorded:
     """Add one record to the reviews log (a commit, CAS, under the lock). The
     same path again with the same body returns the recorded one; another body
     under a used path is refused. `numbered`: the body gets `seq`, its place
-    among the reviews. `key`: the trailer naming the record (to find its commit)."""
+    among the reviews. `key`: the trailer naming the record (to find its commit).
+    `check`: validation run under the same lock as the write, so what it
+    checked cannot change before the record is written."""
     with doc.lock():
+        if check is not None:
+            check()
         old = reviews_head(doc)
         files = doc.files(old) if old else {}
         if path in files:

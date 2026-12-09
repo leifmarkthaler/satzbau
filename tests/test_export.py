@@ -118,3 +118,18 @@ def test_json_view(full):
     write_json(view, tmp / "a.json")
     write_json(export_json(doc, sources), tmp / "b.json")
     assert (tmp / "a.json").read_bytes() == (tmp / "b.json").read_bytes()
+
+
+def test_import_refuses_a_bundle_with_an_inconsistent_revision(full):
+    """A forged revision (a binding to a claim that does not exist) is
+    refused at import - the bundle's objects are not trusted because git's ids check out."""
+    doc, _, tmp = full
+    head = doc.ref(MAIN)
+    files = {k: canonical.loads(v) for k, v in doc.files(head).items()}
+    files["bindings/b_course.json"][0]["claim_version"] = "cl_gone/v1"
+    forged = doc.write_commit(files, [head], "forged", {"Satzbau-Kind": "edit"}, actor="forger")
+    with doc.lock():
+        assert doc.cas(MAIN, head, forged)
+    export_bundle(doc, tmp / "forged.bundle")
+    with pytest.raises(ExportError, match="not a valid document state"):
+        import_bundle(tmp / "forged.bundle", tmp / "forged.git")

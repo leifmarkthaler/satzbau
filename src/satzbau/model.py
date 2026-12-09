@@ -218,6 +218,74 @@ class DocState:
             if sorted(vs) != list(range(1, len(vs) + 1)):
                 raise ValueError(f"claim {cl}: versions are not 1..n")
             state.claims[cl]["versions"] = [vs[n] for n in sorted(vs)]
-        if sorted(state.order) != sorted(state.blocks):
-            raise ValueError("blocks/order.json does not list exactly the blocks")
+        state.validate()
         return state
+
+    def validate(self) -> None:
+        """Every invariant `apply` keeps, checked on a state from elsewhere (a
+        loaded or imported revision): ids of their kind and unique, block order,
+        authorship covering each text, bindings inside their text and pointing
+        to existing claim versions, evidence to existing claim versions and
+        listed sources, relations to existing claims. ValueError names the first
+        violation."""
+        def bad(msg: str) -> None:
+            raise ValueError(f"inconsistent document state: {msg}")
+        from .edits import check_coverage
+        if sorted(self.order) != sorted(self.blocks) or len(set(self.order)) != len(self.order):
+            bad("blocks/order.json does not list exactly the blocks")
+        seen: set = set()
+
+        def unique(kind: str, value: str) -> None:
+            try:
+                check_id(kind, value)
+            except ValueError as e:
+                bad(str(e))
+            if value in seen:
+                bad(f"id {value} is used twice")
+            seen.add(value)
+        keys = [blk["key"] for blk in self.blocks.values()]
+        if len(set(keys)) != len(keys):
+            bad("two blocks share a key")
+        for b, blk in self.blocks.items():
+            unique("block", b)
+            try:
+                check_coverage(blk["text"], blk["authorship"])
+            except AssertionError as e:
+                bad(f"block {b}: {e}")
+        for cl, c in self.claims.items():
+            unique("claim", cl)
+            if not c["versions"]:
+                bad(f"claim {cl} has no version")
+        for b, items in self.bindings.items():
+            if b not in self.blocks:
+                bad(f"bindings of a block that does not exist: {b}")
+            n = len(self.blocks[b]["text"])
+            for x in items:
+                unique("binding", x["id"])
+                if not (0 <= x["start"] < x["end"] <= n and 0 <= x["context"][0] <= x["start"]
+                        and x["end"] <= x["context"][1] <= n):
+                    bad(f"binding {x['id']}: its span or context lies outside block {b}'s text")
+                if x["status"] not in ("current", "stale"):
+                    bad(f"binding {x['id']}: unknown status {x['status']!r}")
+                try:
+                    self.version(x["claim_version"])
+                except (KeyError, ValueError):
+                    bad(f"binding {x['id']}: no claim version {x['claim_version']}")
+        for ev, e in self.evidence.items():
+            unique("evidence", ev)
+            try:
+                self.version(e["claim_version"])
+            except (KeyError, ValueError):
+                bad(f"evidence {ev}: no claim version {e['claim_version']}")
+            if e["source"] not in self.sources:
+                bad(f"evidence {ev}: source {e['source']} is not listed")
+            loc = e["locator"]
+            if not 0 <= loc["start"] < loc["end"]:
+                bad(f"evidence {ev}: empty or negative locator")
+        for d in self.sources:
+            if not is_digest(d):
+                bad(f"not a source address: {d!r}")
+        for rl, r in self.relations.items():
+            unique("relation", rl)
+            if r["from"] not in self.claims or r["to"] not in self.claims or r["from"] == r["to"]:
+                bad(f"relation {rl}: its claims do not exist or are one")

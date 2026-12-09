@@ -211,3 +211,22 @@ def test_result_digest_is_gleitzeits_value_digest():
     for value in [{"text": "Verlauf ü 😀", "claims": [{"statement": "x", "qualifiers": {"day": 1}}]},
                   [1.0, 2.5e-7, None, True], "plain"]:
         assert canonical.digest(value) == value_digest(value)
+
+
+@pytest.mark.parametrize("forge, message", [
+    (lambda f: f["bindings/b_course.json"][0].update(claim_version="cl_gone/v1"), "no claim version"),
+    (lambda f: f["bindings/b_course.json"][0].update(end=10_000), "outside"),
+    (lambda f: f["evidence/ev_1.json"].update(source="sha256:" + "0" * 64), "not listed"),
+    (lambda f: f["blocks/b_course.json"]["authorship"].pop(), "authorship"),
+    (lambda f: f["blocks/order.json"].append("b_course"), "order"),
+    (lambda f: f.update({"relations/rl_9.json": {"from": "cl_mob", "to": "cl_none", "relation": "duplicates",
+                                                 "patch": "p_1"}}), "relation"),
+])
+def test_loading_refuses_an_inconsistent_state(sources, forge, message):
+    """A tampered or foreign revision is checked on load, not trusted because
+    it parses (external review: from_files did not check cross-references)."""
+    state, _ = build(sources)
+    files = {k: canonical.loads(canonical.dumps(v)) for k, v in state.to_files().items()}
+    forge(files)
+    with pytest.raises(ValueError, match=message):
+        DocState.from_files({k: canonical.dumps(v) for k, v in files.items()})

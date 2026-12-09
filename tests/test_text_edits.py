@@ -151,3 +151,91 @@ def test_unchanged_text_changes_nothing():
     b = _bind(text, "Gleich")
     out = edits.apply_text(text, text, _seg(text), [b], "human", "dr_a", "p_2")
     assert out["bindings"] == [b] and out["stale"] == [] and out["authorship"] == _seg(text)
+
+
+# ---------------------------------------------------------------- adversarial (external review, 2026-12-10)
+
+@pytest.mark.parametrize("old, new, quote", [
+    ("Der Patient ist mobilisiert.", "Der Patient ist nicht mobilisiert.", "mobilisiert"),
+    ("x Fraktur", "x keine Fraktur", "Fraktur"),
+    ("Fraktur L1 heilt.", "Fraktur L1 heilt nicht.", "Fraktur L1 heilt"),
+    ("Befund: Fraktur L1.", "Befund: keine Fraktur L1.", "Fraktur L1"),
+])
+def test_text_inserted_at_a_quote_boundary_stays_outside_the_quote(old, new, quote):
+    """map_position used the first matching run of the edit script: text
+    inserted exactly at a quote's start was pulled into the quote ("nicht
+    mobilisiert" for a claim "mobilisiert"). The binding is stale either way -
+    its quote must still be exactly the quote."""
+    out = edits.apply_text(old, new, _seg(old), [_bind(old, quote)], "human", "dr_a", "p_2")
+    (b,) = out["bindings"]
+    assert new[b["start"]:b["end"]] == quote and b["status"] == "stale"
+
+
+SENTENCES = ["Die Wunde war reizlos.", "Die Wunde war reizlos.", "Mobilisation am 1. Tag.",
+             "Kein Fieber.", "Kein Fieber.", "CRP 12 mg/l.", "Café geschlossen.", "Familie 👨‍👩‍👧 da.",
+             "Café offen.", "Dr. Meier sah den Pat. am 3. März."]
+
+
+def _mutate(rng, sentences):
+    s = list(sentences)
+    kind = rng.choice(["insert", "delete", "swap", "duplicate", "negate", "word"])
+    if kind == "insert":
+        s.insert(rng.randint(0, len(s)), rng.choice(SENTENCES))
+    elif kind == "delete" and len(s) > 1:
+        del s[rng.randrange(len(s))]
+    elif kind == "swap" and len(s) > 1:
+        i, j = rng.sample(range(len(s)), 2)
+        s[i], s[j] = s[j], s[i]
+    elif kind == "duplicate":
+        i = rng.randrange(len(s))
+        s.insert(i, s[i])
+    elif kind == "negate":
+        i = rng.randrange(len(s))
+        s[i] = "Nicht: " + s[i]
+    else:
+        i = rng.randrange(len(s))
+        words = s[i].split(" ")
+        words.insert(rng.randint(0, len(words)), rng.choice(["keine", "nicht", "kaum", "😀"]))
+        s[i] = " ".join(words)
+    return s
+
+
+def test_bindings_under_repeated_and_reordered_text():
+    """Adversarial edits on text full of repeated statements. Whatever the
+    edit script aligns: a binding that stays current has its quote and its
+    sentence unchanged; a binding whose quote characters were not touched
+    keeps exactly its quote; authorship covers the text."""
+    rng = random.Random(11)
+    checked = []
+    for round_ in range(300):
+        sentences = [rng.choice(SENTENCES) for _ in range(rng.randint(2, 6))]
+        old = " ".join(sentences)
+        unique = [q for q in {s.rstrip(".") for s in sentences} if len(textmod_occurrences(old, q)) == 1]
+        if not unique:
+            continue
+        quote = rng.choice(unique)
+        b = _bind(old, quote)
+        new = " ".join(_mutate(rng, sentences))
+        ops = edits.edit_script(old, new)
+        out = edits.apply_text(old, new, _seg(old), [b], "human", "dr_a", f"p_{round_}")
+        edits.check_coverage(new, out["authorship"])
+        if not out["bindings"]:
+            continue
+        (nb,) = out["bindings"]
+        cs, ce = b["context"]
+        if nb["status"] == "current":
+            assert new[nb["start"]:nb["end"]] == quote, (old, new)
+            ncs, nce = edits.map_position(ops, cs, "start"), edits.map_position(ops, ce, "end")
+            assert new[ncs:nce] == old[cs:ce], (old, new)
+        inside = [o for o in ops if o[0] != "equal" and (
+            (o[0] == "insert" and b["start"] < o[1] < b["end"]) or
+            (o[0] != "insert" and o[1] < b["end"] and o[2] > b["start"]))]
+        if not inside:                       # the quote's own characters are unchanged (edges may get insertions)
+            assert new[nb["start"]:nb["end"]] == quote, (old, new, ops)
+            checked.append(nb["status"])
+    assert checked.count("stale") > 20 and checked.count("current") > 20     # both cases were exercised
+
+
+def textmod_occurrences(text, quote):
+    from satzbau.text import occurrences
+    return occurrences(text, quote)

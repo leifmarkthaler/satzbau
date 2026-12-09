@@ -158,3 +158,10 @@ def test_a_deleted_source_is_reported_beside_a_valid_seal(adapter, env):
     v = _verified(loop, doc, ad, "rv_ok", sources)
     assert v["seal"] == "verified" and v["approved"]          # the approval and its seal stand
     assert v["sources"] == {digest: "missing"} and any("missing" in p for p in v["problems"])
+
+
+def test_verify_says_the_approvers_identity_is_not_checked(env):
+    doc, _, _, rev = env
+    approve(doc, "rv_ok", rev, DR_A)
+    v = asyncio.run(verify(doc, "rv_ok", None))
+    assert v["approver"] == "dr_a" and v["identity"] == "declared, not checked"

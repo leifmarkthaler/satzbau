@@ -31,12 +31,18 @@ def edit_script(old: str, new: str) -> Ops:
 
 
 def map_position(ops: Ops, p: int, side: str) -> int:
-    """Where old position `p` lands in the new text. Inside a changed run: its
-    new start (`side="start"`) or end (`side="end"`)."""
+    """Where old position `p` lands in the new text - independent of how the
+    edit script orders its runs. Text inserted exactly at `p` lies outside a
+    span: a span's start moves past it (`side="start"`), its end stays before
+    it (`side="end"`). Inside a changed run: its new start or end."""
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == "insert" and i1 == p:
+            return j2 if side == "start" else j1
     for tag, i1, i2, j1, j2 in ops:
         if tag == "equal" and i1 <= p <= i2:
             return j1 + (p - i1)
-        if tag != "equal" and (i1 <= p < i2 or (i1 == i2 == p)):
+    for tag, i1, i2, j1, j2 in ops:
+        if tag != "equal" and i1 <= p < i2:
             return j1 if side == "start" else j2
     return ops[-1][4] if ops else 0
 

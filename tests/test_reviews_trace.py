@@ -166,3 +166,15 @@ def test_inventory_lists_problems_first(env):
     assert by["cl_mob"]["evidence"] == "supporting" and by["cl_mob"]["review"] == "supported"
     assert order.index("cl_late") < order.index("cl_fever")
     assert set(order[:2]) == {"cl_late", "cl_mob"}                         # both carry the conflict
+
+
+def test_review_target_is_checked_under_the_document_lock(env, monkeypatch):
+    """External review: the check ran before the lock was taken - nothing it
+    checks can be removed today, but the check and the write are one step now."""
+    import satzbau.reviews as reviews_mod
+    doc, *_ = env
+    seen = []
+    original = reviews_mod._check_target
+    monkeypatch.setattr(reviews_mod, "_check_target", lambda d, *a: seen.append(d.locked) or original(d, *a))
+    review(doc, "rv_1", {"type": "claim_version", "ref": "cl_mob/v1"}, "supported", DR_A)
+    assert seen == [True]

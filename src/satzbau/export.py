@@ -74,6 +74,11 @@ def import_bundle(path: Union[str, Path], target: Union[str, Path]) -> Document:
             if not doc.create_ref(ref, sha):
                 raise DocumentError(f"{ref} exists in the new repository")
     repository_id(doc)                       # the first commit carries it - or this is no document
+    for revision in doc.log(MAIN):           # every revision loads and is consistent (DocState.validate)
+        try:
+            state_at(doc, revision)
+        except (ValueError, KeyError) as e:
+            raise ExportError(f"revision {revision} of the bundle is not a valid document state: {e}") from None
     return doc
 
 
