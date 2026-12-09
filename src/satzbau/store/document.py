@@ -123,7 +123,9 @@ class Document:
         if path.exists() and any(path.iterdir()):
             raise DocumentError(f"{path} exists and is not empty")
         path.mkdir(parents=True, exist_ok=True)
-        Repo.init_bare(str(path))
+        repo = Repo.init_bare(str(path))
+        repo.refs.set_symbolic_ref(b"HEAD", b"refs/heads/main")    # git tools read the document's main
+        repo.close()
         return cls(path)
 
     def close(self) -> None:
