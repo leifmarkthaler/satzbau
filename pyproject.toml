@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satzbau"
-version = "0.0.1.dev1"
-description = "Traceable agentic writing"
+version = "0.0.1.dev2"
+description = "Structured writing. Verifiable sources."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

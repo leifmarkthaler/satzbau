@@ -1,3 +1,3 @@
-"""satzbau - traceable agentic writing (planning; nothing usable yet)."""
+"""satzbau - structured writing, verifiable sources (planning; nothing usable yet)."""
 
-__version__ = "0.0.1.dev1"
+__version__ = "0.0.1.dev2"
