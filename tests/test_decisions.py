@@ -252,3 +252,12 @@ def test_racing_accepts_of_two_proposals_on_one_base(env):
     assert states == {"accepted", "stale"}
     assert len(doc.log(MAIN)) == len(doc.log(rev)) + 1          # exactly one accepting commit
     assert sum(r["new"] for r in results if r["decision"] == "accepted") == 1
+
+
+def test_documents_created_alike_have_different_repository_ids(tmp_path):
+    """Commits are content-addressed: without the random id two documents
+    created alike in the same second would share their first commit."""
+    a = create(tmp_path / "a.git", "doc_01", "Entlassbrief", DR_A, when=0)
+    b = create(tmp_path / "b.git", "doc_01", "Entlassbrief", DR_A, when=0)
+    assert decisions.repository_id(a) != decisions.repository_id(b)
+    assert a.ref(MAIN) != b.ref(MAIN)

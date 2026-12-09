@@ -54,7 +54,7 @@ def test_reviews_never_move_main(env):
     assert r.new and doc.ref(MAIN) == rev and doc.ref(REVIEWS) == r.record
     again = review(doc, "rv_1", {"type": "claim_version", "ref": "cl_mob/v1"}, "supported", DR_A, "Pflege-Doku")
     assert not again.new and again.record == r.record
-    with pytest.raises(ReviewError, match="another review"):
+    with pytest.raises(ReviewError, match="other content"):
         review(doc, "rv_1", {"type": "claim_version", "ref": "cl_mob/v1"}, "contradicted", DR_A)
 
 

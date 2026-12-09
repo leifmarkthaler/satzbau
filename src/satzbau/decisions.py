@@ -24,6 +24,7 @@ can be re-applied with operations dropped.
 
 import json
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
@@ -93,6 +94,11 @@ def state_at(doc: Document, commit: str) -> DocState:
     return DocState.from_files(doc.files(commit))
 
 
+def repository_id(doc: Document) -> str:
+    """The random id in the document's first commit."""
+    return doc.trailers(doc.log(MAIN)[-1])["Satzbau-Repository"]
+
+
 def head(doc: Document) -> str:
     h = doc.ref(MAIN)
     if not h:
@@ -104,11 +110,14 @@ def head(doc: Document) -> str:
 
 def create(path: Union[str, Path], doc_id: str, title: str, actor: Actor, template: Optional[str] = None,
            when: Optional[int] = None) -> Document:
-    """A new document repository with its first, empty revision."""
+    """A new document repository with its first, empty revision. The first
+    commit carries a random repository id: commits are content-addressed, so
+    two documents created alike in the same second would otherwise share it."""
     doc = Document.create(path)
     state = DocState.new(doc_id, title, template)
     with doc.lock():
-        c = doc.write_commit(state.to_files(), [], f"Create {doc_id}", {"Satzbau-Kind": "create"},
+        c = doc.write_commit(state.to_files(), [], f"Create {doc_id}",
+                             {"Satzbau-Kind": "create", "Satzbau-Repository": uuid.uuid4().hex},
                              actor=actor.id, when=when)
         if not doc.cas(MAIN, None, c):
             raise DecisionError("the repository has a revision already")

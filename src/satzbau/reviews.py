@@ -106,21 +106,32 @@ def review(doc: Document, review_id: str, target: Dict[str, Any], decision: str,
     _check_target(doc, target, kind, decision)
     body = {"id": review_id, "target": target, "decision": decision, "kind": kind,
             "reviewer": reviewer.id, "reviewer_checked": reviewer.checked, "reason": reason}
+    return append(doc, f"reviews/{review_id}.json", body, f"Review {review_id}: {decision}",
+                  {"Satzbau-Kind": "review", "Satzbau-Review": review_id}, reviewer.id, when, numbered=True)
+
+
+def append(doc: Document, path: str, body: Dict[str, Any], summary: str, trailers: Dict[str, str],
+           actor: str, when: Optional[int] = None, numbered: bool = False,
+           key: str = "Satzbau-Review") -> Recorded:
+    """Add one record to the reviews log (a commit, CAS, under the lock). The
+    same path again with the same body returns the recorded one; another body
+    under a used path is refused. `numbered`: the body gets `seq`, its place
+    among the reviews. `key`: the trailer naming the record (to find its commit)."""
     with doc.lock():
         old = reviews_head(doc)
         files = doc.files(old) if old else {}
-        path = f"reviews/{review_id}.json"
         if path in files:
             existing = canonical.loads(files[path])
             if {k: v for k, v in existing.items() if k != "seq"} != body:
-                raise ReviewError(f"review id {review_id} is used for another review")
-            record = next(c for c in doc.log(REVIEWS) if doc.trailers(c).get("Satzbau-Review") == review_id)
+                raise ReviewError(f"{path} is recorded already with other content")
+            record = next(c for c in doc.log(REVIEWS) if doc.trailers(c).get(key) == trailers[key])
             return Recorded(existing, record, new=False)
-        body["seq"] = sum(1 for p in files if p.startswith("reviews/")) + 1
+        body = dict(body)
+        if numbered:
+            body["seq"] = sum(1 for p in files if p.startswith("reviews/")) + 1
         new_files: Dict[str, Any] = dict(files)
         new_files[path] = body
-        c = doc.write_commit(new_files, [old] if old else [], f"Review {review_id}: {decision}",
-                             {"Satzbau-Kind": "review", "Satzbau-Review": review_id}, actor=reviewer.id, when=when)
+        c = doc.write_commit(new_files, [old] if old else [], summary, trailers, actor=actor, when=when)
         if not doc.cas(REVIEWS, old, c):
             raise DecisionError("the reviews log moved under the document lock")
         return Recorded(body, c, new=True)

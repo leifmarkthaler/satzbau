@@ -181,11 +181,28 @@ class GleitzeitAdapter:
         if status.status != "completed":
             raise ExecutionError(f"run {run_id} ended {status.status}: {status.error}")
 
-    async def submit(self, definition: Dict[str, Any], document_id: str) -> str:
-        check_definition(definition)
-        response = await self.client.submit_workflow(definition, labels=self.labels + [document_id])
-        await self._finished(response.workflow_id)
-        return response.workflow_id
+    async def _exists(self, run_id: str) -> bool:
+        try:
+            return bool(await self.client.get_workflow_tasks(run_id))
+        except Exception:
+            return False
+
+    async def submit(self, definition: Dict[str, Any], document_id: str, run_id: Optional[str] = None,
+                     result_task: str = RESULT_TASK) -> str:
+        """Submit and wait. With `run_id`: idempotent - a run of that id that
+        exists already (a retry, a concurrent caller) is waited for, not run again."""
+        check_definition(definition, result_task)
+        if not (run_id and await self._exists(run_id)):
+            try:
+                response = await self.client.submit_workflow(definition, workflow_id=run_id,
+                                                             labels=self.labels + [document_id])
+                run_id = response.workflow_id
+            except Exception:
+                if not (run_id and await self._exists(run_id)):     # not "taken meanwhile": a real error
+                    raise
+        assert run_id
+        await self._finished(run_id)
+        return run_id
 
     async def attempt_result(self, run_id: str, task_key: str = RESULT_TASK) -> Tuple[Any, ExecutionRef]:
         """The completed task's value and the reference to the attempt that
