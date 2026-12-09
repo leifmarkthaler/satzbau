@@ -144,7 +144,7 @@ def test_an_unusable_result_makes_no_proposal(adapter, env):
 
 
 def test_model_tasks_must_declare_model_and_options():
-    """Gleitzeit audit R4: a configured default is not a declared input."""
+    """A default from the server's configuration is not a declared input."""
     base = draft_definition({"document": "d", "block": "b"}, "result = {}")
     check_definition(base)
     llm = {"name": "write", "type": "ollama", "params": {"prompt": "..."}}

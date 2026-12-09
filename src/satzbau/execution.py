@@ -21,15 +21,15 @@ model (D11).
 definition rebuilt against the current head - a linked new run, `main`
 untouched until a person accepts.
 
-**Declared inputs (Gleitzeit audit R4).** A model's defaults from Gleitzeit's
-configuration are not part of a replay's input, so a changed default would be
-reused silently. Every model task must therefore state `model` and its
-options in the definition (`check_definition`).
+**Declared inputs.** Everything that shapes a result is stated in the
+definition: a model task names its `model` and its sampling options instead
+of taking a default from the server's configuration - a default set elsewhere
+is not part of what the run declares (`check_definition`).
 
 **The execution check** for a trace asks Gleitzeit: the run's seal verifies
 (`get_workflow_history(verify=True)` -> `evidence.verified`) and the task's
 result re-read now has the recorded digest. It never relies on Gleitzeit's
-verify alone (audit V1/V2): the digest comparison is Satzbau's.
+verify alone: the digest comparison is Satzbau's.
 """
 
 import asyncio
@@ -87,7 +87,7 @@ class Draft(BaseModel):
 def check_definition(definition: Mapping[str, Any], result_task: str = RESULT_TASK) -> None:
     """Refuse a definition Satzbau cannot trust: no result task, or a model task
     whose model or sampling options come from Gleitzeit's configuration
-    instead of the definition (R4)."""
+    instead of the definition."""
     tasks = definition.get("tasks") or []
     if not any(t.get("name") == result_task for t in tasks):
         raise ExecutionError(f"the definition has no task {result_task!r}")

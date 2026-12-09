@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satzbau"
-version = "0.0.1.dev2"
+version = "0.1.0.dev0"
 description = "Structured writing. Verifiable sources."
 readme = "README.md"
 license = "Apache-2.0"
@@ -13,16 +13,20 @@ requires-python = ">=3.11"
 authors = [{name = "Leif Markthaler"}]
 keywords = ["writing", "traceability", "ai-agents", "gleitzeit"]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Healthcare Industry",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Medical Science Apps.",
 ]
 # A Gleitzeit extension, like planspiel: drafts are Gleitzeit runs - recorded,
 # replayable, compared with Gleitzeit's diff. Satzbau uses Gleitzeit only through
-# its public client (decision log D1); the store (satzbau.store) imports nothing
+# its public client (docs/decisions/core.md D1); the store (satzbau.store) imports nothing
 # from it. 0.5.5: run seals, verified by the approval (D13, D14).
-dependencies = ["gleitzeit>=0.5.5", "dulwich>=1.2.22", "rfc8785>=0.1.4"]
+dependencies = ["gleitzeit>=0.5.5", "dulwich>=1.2.22", "pydantic>=2.7", "rfc8785>=0.1.4"]
+
+[project.urls]
+Homepage = "https://github.com/leifmarkthaler/satzbau"
+Source = "https://github.com/leifmarkthaler/satzbau"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
