@@ -21,7 +21,7 @@ export). "Tested" names the test module that holds a decision to account.
 | D5 | Every decision has one authoritative record: an accept is the accepting commit on `main` (compare-and-set); a reject or stale is a commit on `refs/meta/decisions` (compare-and-set). Moving the proposal's ref afterwards is idempotent cleanup, re-done by every later write. A retried decision returns the original one. | test_decisions |
 | D7 | Several ref updates are not one transaction in Dulwich - hence one authoritative record per decision (D5). | test_decisions |
 | D21 | Every ref write happens under the document lock (`flock`, released by the OS when its process dies). A writer killed between creating `<ref>.lock` and renaming it leaves the file, and Dulwich would refuse that ref for good; under the document lock such a file can only be a dead writer's - it is removed and the write retried once. | test_store |
-| D27 | Decisions and proposals are found by scanning the history - linear in a document's history, fine for letters; a derived index only if measured slow. | - |
+| D27 | Decisions and proposals are found by scanning the history - linear in a document's history; a derived index only if measured slow. Measured (2026-12-10, `tools/bench_history.py`, a laptop): at 100 / 300 / 1,000 revisions an edit takes 14 / 51 / 140 ms, a proposal with its acceptance 47 / 173 / 424 ms, a trace 18 / 92 / 178 ms, the inventory 6 / 26 / 56 ms - linear (timings vary by a few tens of ms between runs); ~10,000 would take seconds per operation. A letter has tens to a few hundred revisions: no index yet; measure again before the server. | tools/bench_history.py |
 | D37 | New repositories point `HEAD` at `refs/heads/main`, so plain git reads them. | test_export |
 
 ## Text, authorship and bindings
@@ -40,6 +40,7 @@ export). "Tested" names the test module that holds a decision to account.
 | # | Decision | Tested |
 |---|---|---|
 | D25 | Only a person accepts a proposal; agent work is always proposed, never committed directly. A decision attempt on a decided proposal returns the original decision. | test_decisions |
+| D42 | A patch id seen before is a retry only with the same patch: another patch under a used id is refused - for direct edits, proposals and accepted proposals alike (as for review ids). | test_decisions |
 | D26 | Accepting with operations dropped cascades only through claims: a dropped `add_claim` / `revise_claim` takes the later operations and bindings of that claim with it; otherwise, if the rest no longer applies, the accept fails and nothing is recorded. | test_decisions |
 
 ## Reviews and trace
@@ -55,7 +56,7 @@ export). "Tested" names the test module that holds a decision to account.
 
 | # | Decision | Tested |
 |---|---|---|
-| D14, D32 | An execution reference is `{run_id, task_key, task_id, attempt, result_digest}`; `result_digest` is the SHA-256 of the RFC 8785 JSON of the value Satzbau consumed - Gleitzeit's own value digest. `execution: verified` = the run's seal verifies and the result re-read from Gleitzeit has that digest; Satzbau compares the digest itself. | test_execution, test_patch |
+| D14, D32 | An execution reference is `{run_id, task_key, task_id, attempt, result_digest}`; `result_digest` is the SHA-256 of the RFC 8785 JSON of the value Satzbau consumed - Gleitzeit's own value digest. `execution: verified` = the run's seal verifies, the task belongs to that run under the recorded key, the recorded attempt is the one that produced the result (the latest completed attempt), and the result re-read from Gleitzeit has that digest; Satzbau compares it itself. | test_execution, test_patch |
 | D30 | A draft's inputs are declared in its definition (base revision, block text, claims, instruction, source texts), so a draft against a newer revision is a different input. A model task states its `model` and sampling options; a default from the server's configuration is refused. | test_execution |
 | D31 | An attempt's ids are derived from run, task and attempt: the same attempt processed again is the same proposal. Regenerating is Gleitzeit's replay against the current head - a linked new run; `main` is untouched until a person accepts. | test_execution |
 | D33 | Tests never use the host's Gleitzeit: they start their own containers (the Gleitzeit image and Redis on a private network, the API on 127.0.0.1, removed afterwards), or use one given explicitly (`SATZBAU_GLEITZEIT_URL`). | conftest |
@@ -65,7 +66,7 @@ export). "Tested" names the test module that holds a decision to account.
 | # | Decision | Tested |
 |---|---|---|
 | D12, D34 | The approval manifest (RFC 8785, schema 1) holds SHA-256 over the actual file bytes of the approved revision and of the reviews log at the pinned head (the commit recording the approval), the source digests, and the git ids for navigation. A one-task Gleitzeit run seals it; the receipt (run, task, attempt, digest) is written afterwards on the reviews log, outside the manifest - nothing refers to itself. | test_approval |
-| D40 | `verify` names the approver and says `identity: "declared, not checked"` while identities are declared (D19): a seal proves what was recorded, not who recorded it. A receipt from `seal()` records that sealing happened - it is not a verification. | test_approval |
+| D40 | `verify` names the approver and says `identity: "declared, not checked"` while identities are declared (D19): a seal proves what was recorded, not who recorded it. An actor cannot declare itself `checked` - refused until Satzbau checks identities itself. A receipt from `seal()` records that sealing happened - it is not a verification. | test_approval, test_patch |
 | D13, D36 | Verification recomputes the manifest from the repository and compares it with the sealed digest and Gleitzeit's seal: `pending`, `sealed`, `verified`, `mismatch`, `unavailable` - independent of the approval. A rewritten reviews log is a mismatch although every git id is valid and Gleitzeit's record is intact; changed object bytes are a mismatch; a missing source is reported beside a verified seal. | test_approval |
 | D35 | Each document carries a random repository id in its first commit - git commits are content-addressed, and two documents created alike would otherwise share it. The seal run's id is derived from it, so sealing is idempotent per repository. | test_decisions, test_approval |
 | D17 | PDF locators will pin the extraction (extractor, version, digest of the extracted text); the core has text sources only. | - |

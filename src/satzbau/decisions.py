@@ -142,11 +142,14 @@ def commit(doc: Document, patch: Patch, sources: Union[SourceStore, SourceText, 
         recover(doc)
         done = _on_main(doc, patch.id)
         if done:
+            accepted = doc.trailers(done).get("Satzbau-Accepts") == patch.id
+            _check_retry(doc, doc.parents(done)[1] if accepted else done, patch)
             return done
         h = head(doc)
         if patch.base != h:
             raise DecisionError(f"patch {patch.id} is based on {patch.base}, the head is {h}")
-        _patch_used(doc, patch.id)
+        if find(doc, patch.id):                  # not on main (checked above) - but proposed already
+            raise DecisionError(f"patch id {patch.id} is used already")
         state = apply(state_at(doc, h), patch, _source_text(sources)).state
         c = doc.write_commit(state.to_files(), [h], patch.reason.splitlines()[0],
                              _patch_trailers(patch, "edit"), actor=patch.actor.id, when=when)
@@ -155,9 +158,16 @@ def commit(doc: Document, patch: Patch, sources: Union[SourceStore, SourceText, 
         return c
 
 
-def _patch_used(doc: Document, patch_id: str) -> None:
-    if find(doc, patch_id) or _on_main(doc, patch_id):
-        raise DecisionError(f"patch id {patch_id} is used already")
+def _same_patch(a: Patch, b: Patch) -> bool:
+    return canonical.digest(a.model_dump(mode="json")) == canonical.digest(b.model_dump(mode="json"))
+
+
+def _check_retry(doc: Document, stored_commit: str, patch: Patch) -> None:
+    """A patch id seen before must come with the same patch - a retry, not
+    another patch under a used id."""
+    stored = patch_of(doc, stored_commit)
+    if stored is None or not _same_patch(stored, patch):
+        raise DecisionError(f"patch id {patch.id} is used already for another patch")
 
 
 # ------------------------------------------------------------------ proposals
@@ -203,12 +213,14 @@ def propose(doc: Document, patch: Patch, sources: Union[SourceStore, SourceText,
         recover(doc)
         existing = find(doc, patch.id)
         if existing:
+            _check_retry(doc, existing.commit, patch)
             return existing
         for r in (ref, CLOSED + ref[len(OPEN):]):
             c = doc.ref(r)
             if c:
                 if doc.trailers(c).get("Satzbau-Patch-Id") != patch.id:
                     raise DecisionError(f"{r} holds another patch from the same attempt")
+                _check_retry(doc, c, patch)
                 return _as_proposal(doc, r, c)
         if _on_main(doc, patch.id):
             raise DecisionError(f"patch id {patch.id} is used already")

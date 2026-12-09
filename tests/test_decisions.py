@@ -261,3 +261,23 @@ def test_documents_created_alike_have_different_repository_ids(tmp_path):
     b = create(tmp_path / "b.git", "doc_01", "Entlassbrief", DR_A, when=0)
     assert decisions.repository_id(a) != decisions.repository_id(b)
     assert a.ref(MAIN) != b.ref(MAIN)
+
+
+def test_a_used_patch_id_with_other_content_is_refused(env):
+    """Second external review: a reused patch id returned the earlier result
+    silently. A retry (the same patch) still returns it; another patch under
+    the same id is refused - for direct edits and for proposals."""
+    doc, sources, _, rev = env
+    p = mk("p_title", rev, [{"op": "add_block", "block": "b_dx", "key": "diagnosis"}])
+    r1 = commit(doc, p)
+    assert commit(doc, p) == r1
+    with pytest.raises(DecisionError, match="another patch"):
+        commit(doc, mk("p_title", rev, [{"op": "add_block", "block": "b_other", "key": "other"}]))
+    first = propose(doc, draft(env), sources)
+    assert propose(doc, draft(env), sources).commit == first.commit
+    changed = draft(env, text="Erstmobilisation am 1. postoperativen Tag, gut.")
+    with pytest.raises(DecisionError, match="another patch"):
+        propose(doc, changed, sources)
+    accept(doc, "p_draft", DR_A, "ok", sources=sources)
+    with pytest.raises(DecisionError, match="another patch"):
+        propose(doc, changed, sources)                     # also once it is accepted

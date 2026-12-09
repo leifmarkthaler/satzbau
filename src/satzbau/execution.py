@@ -282,7 +282,10 @@ class GleitzeitAdapter:
                                       reason=f"Regenerated {old_inputs['block']} (replay of {run_id} as {new_run})")
 
     async def execution_status(self, ref: Mapping[str, Any]) -> str:
-        """`verified` | `unverified:<why>` | `unavailable` for one execution reference."""
+        """`verified` | `unverified:<why>` | `unavailable` for one execution
+        reference: the run's seal verifies, the task belongs to that run under
+        the recorded key, the recorded attempt is the one that produced the
+        result, and the result has the recorded digest."""
         try:
             history = await self.client.get_workflow_history(ref["run_id"], verify=True)
         except Exception:
@@ -294,9 +297,15 @@ class GleitzeitAdapter:
             changed = ", ".join(map(str, evidence.get("changed") or evidence.get("problems") or []))
             return f"unverified:seal mismatch {changed}".rstrip()
         try:
+            attempts = await self.client.get_task_attempts(ref["task_id"])
             value = await self.client.get_task_result(ref["task_id"], ref["run_id"])
         except Exception:
             return "unavailable"
+        if attempts.get("workflow_id") != ref["run_id"] or attempts.get("key") != ref["task_key"]:
+            return "unverified:the task is not the recorded run's task"
+        done = [a for a in attempts.get("attempts") or [] if a.get("status") == "completed"]
+        if not done or int(done[-1]["attempt"]) != int(ref["attempt"]):
+            return f"unverified:attempt {ref['attempt']} is not the attempt that produced the result"
         if canonical.digest(value) != ref["result_digest"]:
             return "unverified:result differs from the one Satzbau consumed"
         return "verified"

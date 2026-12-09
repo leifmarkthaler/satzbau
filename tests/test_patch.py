@@ -230,3 +230,10 @@ def test_loading_refuses_an_inconsistent_state(sources, forge, message):
     forge(files)
     with pytest.raises(ValueError, match=message):
         DocState.from_files({k: canonical.dumps(v) for k, v in files.items()})
+
+
+def test_an_actor_cannot_declare_itself_checked():
+    """Second external review: `checked=True` from the caller made verify
+    report a checked identity. Nothing checks identities yet (D19)."""
+    with pytest.raises(ValidationError, match="cannot declare itself checked"):
+        patch([{"op": "add_block", "block": "b_1", "key": "a"}], actor={"id": "dr_a", "kind": "human", "checked": True})

@@ -108,6 +108,16 @@ class Actor(BaseModel):
     kind: Literal["human", "agent", "service"]
     checked: bool = False
 
+    @field_validator("checked")
+    @classmethod
+    def _not_self_declared(cls, v: bool) -> bool:
+        # Nothing checks identities yet (D19): an actor that declares itself
+        # checked would make an approval look identity-checked. Refused until
+        # Satzbau checks identities itself (with Gleitzeit's identities).
+        if v:
+            raise ValueError("identities are not checked yet - an actor cannot declare itself checked")
+        return v
+
     @property
     def origin(self) -> str:
         return {"human": "human", "agent": "agent", "service": "unknown"}[self.kind]

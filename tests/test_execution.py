@@ -9,7 +9,7 @@ import pytest
 from satzbau import canonical, decisions
 from satzbau.decisions import MAIN, accept, commit, create, proposals, state_at
 from satzbau.execution import (ContractError, ExecutionError, GleitzeitAdapter, check_definition,
-                               draft_definition)
+                               draft_definition, draft_inputs)
 from satzbau.model import Actor
 from satzbau.patch import Patch
 from satzbau.store import SourceStore
@@ -156,3 +156,35 @@ def test_model_tasks_must_declare_model_and_options():
         "prompt": "...", "model": "qwen3.5:4b", "options": {"temperature": 0, "seed": 1}})]))
     with pytest.raises(ExecutionError, match="no task"):
         check_definition({"name": "x", "tasks": [{"name": "other", "type": "python"}]})
+
+
+# the first attempt times out (Gleitzeit retries only transient errors), the second runs
+FLAKY = '''
+import os, time
+marker = "/tmp/satzbau-flaky-" + inputs["base"]
+if not os.path.exists(marker):
+    open(marker, "w").close()
+    time.sleep(10)
+''' + WRITER
+
+
+def test_the_execution_check_names_the_producing_attempt(adapter, env):
+    """Second external review: the check did not compare the recorded attempt
+    with the one that produced the result. The writer fails once - Gleitzeit
+    retries - attempt 2 produces the result."""
+    ad, loop = adapter
+    doc, sources, digest = env
+    base = doc.ref(MAIN)
+    state = state_at(doc, base)
+    inputs = draft_inputs(state, base, "clinical_course", {digest: SOURCE.decode()}, "")
+    definition = draft_definition(inputs, FLAKY, timeout=2)
+    definition["tasks"][0]["retry"] = {"max_attempts": 3, "backoff": "fixed", "delay": 1}
+    run = loop.run_until_complete(ad.submit(definition, "doc_01"))
+    p = loop.run_until_complete(ad.propose_run(doc, run, base, sources, {digest: "pflegebericht.txt"}))
+    ref = decisions.patch_of(doc, p.commit).execution.model_dump()
+    assert ref["attempt"] == 2
+    assert loop.run_until_complete(ad.execution_status(ref)) == "verified"
+    assert loop.run_until_complete(ad.execution_status(dict(ref, attempt=1))).startswith(
+        "unverified:attempt 1 is not the attempt")
+    assert loop.run_until_complete(ad.execution_status(dict(ref, task_key="other"))).startswith(
+        "unverified:the task is not")
