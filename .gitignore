@@ -8,3 +8,6 @@ build/
 # design working space (drafts, reviews) - not shipped; shipped records go to docs/decisions/
 docs/design/
 .pytest_cache/
+
+# local to-do list - not shipped
+TODO.md
