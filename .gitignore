@@ -4,3 +4,7 @@ __pycache__/
 dist/
 build/
 .venv/
+
+# design working space (drafts, reviews) - not shipped; shipped records go to docs/decisions/
+docs/design/
+.pytest_cache/

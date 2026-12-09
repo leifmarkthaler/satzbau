@@ -19,8 +19,20 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Medical Science Apps.",
 ]
 # A Gleitzeit extension, like planspiel: drafts are Gleitzeit runs - recorded,
-# replayable, compared with Gleitzeit's diff.
-dependencies = ["gleitzeit>=0.5.3"]
+# replayable, compared with Gleitzeit's diff. Satzbau uses Gleitzeit only through
+# its public client (decision log D1); the store (satzbau.store) imports nothing
+# from it. 0.5.5: run seals, verified by the approval (D13, D14).
+dependencies = ["gleitzeit>=0.5.5", "dulwich>=1.2.22", "rfc8785>=0.1.4"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
