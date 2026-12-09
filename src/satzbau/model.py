@@ -42,8 +42,10 @@ _ID = {
     "evidence": re.compile(r"^ev_[a-z0-9]{1,32}$"),
     "relation": re.compile(r"^rl_[a-z0-9]{1,32}$"),
     "patch": re.compile(r"^p_[a-z0-9]{1,32}$"),
+    "review": re.compile(r"^rv_[a-z0-9]{1,32}$"),
 }
-_PREFIX = {"block": "b_", "claim": "cl_", "binding": "bd_", "evidence": "ev_", "relation": "rl_", "patch": "p_"}
+_PREFIX = {"block": "b_", "claim": "cl_", "binding": "bd_", "evidence": "ev_", "relation": "rl_", "patch": "p_",
+           "review": "rv_"}
 _VERSION_REF = re.compile(r"^(cl_[a-z0-9]{1,32})/v([1-9][0-9]*)$")
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
