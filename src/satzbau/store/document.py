@@ -216,6 +216,13 @@ class Document:
         """Create `ref` at `new` unless it exists. True if created."""
         return self.cas(ref, None, new)
 
+    def delete_ref(self, ref: str, old: str) -> bool:
+        """Remove `ref` if it points at `old`. True if removed."""
+        name = _check_ref(ref)
+        if self.ref(ref) != old:
+            return False
+        return self._ref_write(self.repo.refs.remove_if_equals, name, _check_id(old))
+
     # ------------------------------------------------------------------ objects
 
     def _write_tree(self, files: Mapping[str, Union[bytes, Any]]) -> bytes:
