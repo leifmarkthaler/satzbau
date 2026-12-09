@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "satzbau"
-version = "0.0.1.dev0"
-description = "Traceable writing of clinical documents (e.g. discharge letters) on Gleitzeit - every sentence back to its source"
+version = "0.0.1.dev1"
+description = "Traceable agentic writing"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{name = "Leif Markthaler"}]
-keywords = ["clinical documentation", "discharge letter", "traceability", "ai-agents", "gleitzeit"]
+keywords = ["writing", "traceability", "ai-agents", "gleitzeit"]
 classifiers = [
     "Development Status :: 1 - Planning",
     "Intended Audience :: Healthcare Industry",
