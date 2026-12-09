@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "satzbau"
+version = "0.0.1.dev0"
+description = "Traceable writing of clinical documents (e.g. discharge letters) on Gleitzeit - every sentence back to its source"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{name = "Leif Markthaler"}]
+keywords = ["clinical documentation", "discharge letter", "traceability", "ai-agents", "gleitzeit"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Intended Audience :: Healthcare Industry",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+]
+# A Gleitzeit extension, like planspiel: drafts are Gleitzeit runs - recorded,
+# replayable, compared with Gleitzeit's diff.
+dependencies = ["gleitzeit>=0.5.3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
