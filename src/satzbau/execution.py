@@ -255,9 +255,11 @@ class GleitzeitAdapter:
         return await self.propose_run(doc, run_id, base, sources, names, actor_id)
 
     async def regenerate(self, doc: Document, run_id: str, sources: SourceStore,
-                         instruction: Optional[str] = None, actor_id: str = "satzbau-writer") -> Proposal:
+                         instruction: Optional[str] = None, actor_id: str = "satzbau-writer",
+                         source_digests: Optional[List[str]] = None) -> Proposal:
         """Replay a draft run against the current head (Gleitzeit's replay with
-        the definition rebuilt) and propose the new run's draft."""
+        the definition rebuilt) and propose the new run's draft. `source_digests`
+        replaces the run's sources (a corrected source); default: the same."""
         tasks = await self.client.get_workflow_tasks(run_id)
         task = next((t for t in tasks if t.get("name") == RESULT_TASK), None)
         if task is None:
@@ -266,7 +268,7 @@ class GleitzeitAdapter:
         base = decisions.head(doc)
         state = state_at(doc, base)
         old_inputs = old["inputs"]
-        digests = [s["digest"] for s in old_inputs["sources"]]
+        digests = source_digests if source_digests is not None else [s["digest"] for s in old_inputs["sources"]]
         texts = {d: sources.get(d).decode("utf-8") for d in digests}
         inputs = draft_inputs(state, base, old_inputs["block"], texts,
                               old_inputs["instruction"] if instruction is None else instruction)
@@ -275,7 +277,7 @@ class GleitzeitAdapter:
         replay = await self.client.replay_workflow(run_id, workflow=definition)
         new_run = replay["workflow_id"]
         await self._finished(new_run)
-        names = {s["digest"]: s.get("name") or s["digest"][:15] for s in old_inputs["sources"]}
+        names = {d: state.sources.get(d, {}).get("name") or d[:15] for d in digests}
         return await self.propose_run(doc, new_run, base, sources, names, actor_id,
                                       reason=f"Regenerated {old_inputs['block']} (replay of {run_id} as {new_run})")
 
