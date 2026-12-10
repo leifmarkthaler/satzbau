@@ -2,11 +2,11 @@
 
 # satzbau
 
-Structured writing. Verifiable sources. Accountable documents - a discharge
-letter first - written by people and AI agents together, every sentence
-traceable: who wrote it, which claim it expresses, what supports that claim,
-who checked it, and which recorded run produced it. Runs on
-[Gleitzeit](https://github.com/leifmarkthaler/gleitzeit).
+A Python library for documents written by people and AI agents. Sentences
+are linked to claims, claims to quotes in their sources, and every change is
+recorded: who made it, who reviewed it, and for generated text, the
+[Gleitzeit](https://github.com/leifmarkthaler/gleitzeit) run that produced it.
+The worked example is a discharge letter.
 
 **Status: core library only - there is no user interface, so it is not for
 use yet.** Synthetic data only; never real patient data (identities, access

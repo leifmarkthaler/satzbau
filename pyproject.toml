@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "satzbau"
 version = "0.1.0.dev0"
-description = "Structured writing. Verifiable sources."
+description = "Documents with sentences linked to claims and sources, and every change recorded. Runs on Gleitzeit."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
