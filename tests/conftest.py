@@ -69,6 +69,7 @@ def gleitzeit_server():
         _docker("run", "-d", "--name", f"{name}-redis", "--network", name, "--network-alias", "redis",
                 *labels, REDIS_IMAGE)
         _docker("run", "-d", "--name", f"{name}-gleitzeit", "--network", name, *labels, "--init",
+                "--add-host", "host.docker.internal:host-gateway",          # reaches the test source endpoint
                 "-e", "REDIS_URL=redis://redis:6379", "-e", f"GLEITZEIT_API_TOKEN={token}",
                 "-e", "GLEITZEIT_LABELS=test", "-e", "GLEITZEIT_NODE_ID=satzbau-test",
                 "-p", f"127.0.0.1:{port}:8000", IMAGE, "gleitzeit", "serve", "--api-host", "0.0.0.0", "--no-ui")
@@ -85,3 +86,25 @@ def gleitzeit_server():
         for suffix in ("gleitzeit", "redis"):
             _docker("rm", "-f", f"{name}-{suffix}", check=False)
         _docker("network", "rm", name, check=False)
+
+
+# where the Gleitzeit under test reaches a source endpoint served on this machine
+SOURCES_HOST = os.environ.get("SATZBAU_SOURCES_HOST", "host.docker.internal")
+
+
+@pytest.fixture
+def serve_sources():
+    """Serve a source store to the Gleitzeit under test: serve(store) -> base URL
+    as Gleitzeit reaches it. Development mode (no authorization) - synthetic
+    test data, bound to 127.0.0.1, stopped after the test."""
+    from satzbau.sources_server import create_app, serve_in_thread
+    running = []
+
+    def serve(store, media_type="text/plain", app=None):
+        app = app or create_app(store, media_types=lambda d: media_type, development_unauthenticated=True)
+        r = serve_in_thread(app)
+        running.append(r)
+        return f"http://{SOURCES_HOST}:{r.port}"
+    yield serve
+    for r in running:
+        r.stop()

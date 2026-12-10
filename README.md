@@ -31,11 +31,14 @@ provenance.*
   accepts (whole, or with operations dropped), rejects, or finds it stale.
   Each decision has exactly one authoritative record; retries and crashes do
   not create a second one.
-- **Agent work runs in Gleitzeit.** A draft is a Gleitzeit run whose inputs
-  are declared in its definition; one completed attempt gives one proposal;
-  regenerating is Gleitzeit's replay against the current revision. The trace
-  checks each run against Gleitzeit's seal and the digest of the value
-  Satzbau consumed.
+- **Agent work runs in Gleitzeit.** A draft is a Gleitzeit run: its sources
+  are fetched from Satzbau's source endpoint by digest and become Gleitzeit
+  files, verified before the writer starts; its other inputs are declared in
+  its definition. Before a proposal Satzbau checks the run's records (base,
+  block, exactly the declared sources provided). One completed attempt gives
+  one proposal; regenerating is Gleitzeit's replay against the current
+  revision. The trace checks each run against Gleitzeit's seal and the digest
+  of the value Satzbau consumed.
 - **Reviews and trace.** Reviews of claim versions, bindings and revisions on
   their own log; the claim inventory (conflicts, contradictions, stale
   bindings, missing evidence first); the trace of a block, with reviews as of
@@ -58,7 +61,13 @@ sealed and verified; exported and verified again elsewhere. The writer is
 deterministic Python, not a model, so the example doubles as a test.
 
     GLEITZEIT_API_URL=http://127.0.0.1:8000 GLEITZEIT_API_TOKEN=... \
+    SATZBAU_SOURCES_HOST=127.0.0.1 \
         python examples/discharge_course.py /tmp/satzbau-example
+
+The example serves its sources on this machine (development mode, no
+authorization - synthetic data only); `SATZBAU_SOURCES_HOST` is how
+Gleitzeit's workers reach it (`host.docker.internal` for a Gleitzeit in
+Docker Desktop).
 
 ## Development
 
@@ -67,7 +76,8 @@ deterministic Python, not a model, so the example doubles as a test.
 
 The tests that need Gleitzeit start their own in Docker (the Gleitzeit image,
 default `gleitzeit:0.5.5`, and `redis:7-alpine` on a private network, removed
-afterwards) - they never touch a Gleitzeit running on the machine; without
+afterwards) - they never touch a Gleitzeit running on the machine; the source
+endpoint they need is served on 127.0.0.1 for the test's duration. Without
 Docker they are skipped. `SATZBAU_GLEITZEIT_URL` / `SATZBAU_GLEITZEIT_TOKEN`
 point them at a running Gleitzeit instead.
 

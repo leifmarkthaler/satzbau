@@ -4,11 +4,25 @@ Satzbau uses Gleitzeit through its public client only (D1) - submit, wait,
 read tasks / attempts / results, replay, history with the seal check. Nothing
 here re-implements what Gleitzeit records.
 
-**A draft** is a run whose result task returns the contract below. Its inputs
-are declared in the definition (Gleitzeit has no other arguments): the base
-revision, the block's current text, the claims, and the sources' text - so
-the run's records hold everything the draft depended on, and a draft against
-a newer revision is a different input.
+**A draft** is a run whose result task returns the contract below. Its
+**sources are Gleitzeit files**: one `http` task per source fetches it from
+Satzbau's source endpoint by digest (`<source_url>/v1/sources/sha256:<hex>`,
+`save_as: <hex><ext>`), Gleitzeit stores it by its SHA-256; a verification
+task checks every staged file's SHA-256 against its digest and fails the run
+before the writer starts if one differs; the writer gets the files staged by
+explicit name (`files:`). Its other inputs are declared in the definition: the
+base revision, the block's current text, the claims, the instruction and the
+source manifest (digest, name, media type, file) - not the sources' bytes.
+
+**Before a proposal**, Satzbau checks the run's records, not the caller's
+arguments: the producing attempt's recorded inputs (document, base, block,
+source manifest); the files staged for the writer (`input_files`) are exactly
+the manifest's, each with its digest; the verification task completed with
+the manifest; every source is the document's and in Satzbau's store; every
+evidence quote names one of them. Vocabulary: a source is *declared* (in the
+manifest), *retrieved* (fetched), *verified* (bytes match), *provided* (staged
+for the writer) - `input_files` says provided, not that code read or
+understood it; *cited* (evidence) and *reviewed* (a person) are later steps.
 
 **A proposal** is built from one completed attempt: its `ExecutionRef` names
 run, task and attempt and the digest of the value Satzbau consumed (Gleitzeit's
@@ -34,13 +48,14 @@ verify alone: the digest comparison is Satzbau's.
 
 import asyncio
 import hashlib
+import json
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import canonical, decisions
 from .decisions import MAIN, Proposal, state_at
-from .model import DocState, ExecutionRef, text_hash
+from .model import DocState, ExecutionRef, is_digest, text_hash
 from .patch import Patch, PatchError, apply
 from .store import Document, SourceStore
 
@@ -103,9 +118,39 @@ def check_definition(definition: Mapping[str, Any], result_task: str = RESULT_TA
                 raise ExecutionError(f"task {t.get('name')!r}: state `{opt}` (temperature, seed, ...)")
 
 
-def draft_inputs(state: DocState, base: str, block_key: str, sources: Mapping[str, str],
+EXTENSIONS = {"text/plain": ".txt", "text/markdown": ".md", "application/json": ".json",
+              "application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}
+VERIFY_TASK = "verify_sources"
+VERIFY_CODE = """
+import hashlib, os
+for file, digest in sorted(inputs["expected"].items()):
+    with open(os.path.join(input_dir, file), "rb") as f:
+        got = "sha256:" + hashlib.sha256(f.read()).hexdigest()
+    if got != digest:
+        raise ValueError(f"{file}: its bytes are {got}, not {digest}")
+result = inputs["expected"]
+"""
+
+
+def source_manifest(state: DocState, digests: List[str]) -> List[Dict[str, Any]]:
+    """One entry per unique source, in digest order - the task that fetches it
+    and the file it becomes: `{digest, name, media_type, task, file}`. Every
+    source must be the document's (listed in its sources)."""
+    out = []
+    for i, d in enumerate(sorted(set(digests)), 1):
+        if not is_digest(d) or d not in state.sources:
+            raise ExecutionError(f"{d!r} is not a source of this document (add_source first)")
+        meta = state.sources[d]
+        media = meta.get("media_type") or "application/octet-stream"
+        task = f"source_{i}"
+        out.append({"digest": d, "name": meta.get("name") or "", "media_type": media, "task": task,
+                    "file": f"{task}/{d[len('sha256:'):]}{EXTENSIONS.get(media, '.bin')}"})
+    return out
+
+
+def draft_inputs(state: DocState, base: str, block_key: str, manifest: List[Dict[str, Any]],
                  instruction: str) -> Dict[str, Any]:
-    """The declared inputs of a draft: everything it may depend on."""
+    """The declared inputs of a draft - the source manifest, not the sources' bytes."""
     block_id = state.block_by_key(block_key)
     if block_id is None:
         raise ExecutionError(f"no block {block_key!r}")
@@ -114,16 +159,32 @@ def draft_inputs(state: DocState, base: str, block_key: str, sources: Mapping[st
               for cl, c in sorted(state.claims.items()) if not c["withdrawn"]]
     return {"document": state.document["id"], "base": base, "block": block_key,
             "current_text": state.blocks[block_id]["text"], "claims": claims, "instruction": instruction,
-            "sources": [{"digest": d, "name": state.sources.get(d, {}).get("name", ""), "text": t}
-                        for d, t in sorted(sources.items())]}
+            "sources": [{k: m[k] for k in ("digest", "name", "media_type", "file")} for m in manifest]}
 
 
-def draft_definition(inputs: Dict[str, Any], writer_code: str, name: str = "satzbau-draft",
-                     timeout: int = 120) -> Dict[str, Any]:
-    """A one-task definition: Python code (`inputs` -> `result`, the contract)."""
-    return {"name": name, "description": f"Satzbau draft of {inputs['document']}/{inputs['block']}",
-            "tasks": [{"name": RESULT_TASK, "type": "python", "timeout": timeout,
-                       "params": {"inputs": inputs, "code": writer_code}}]}
+def draft_definition(inputs: Dict[str, Any], manifest: List[Dict[str, Any]], writer_code: str, source_url: str,
+                     name: str = "satzbau-draft", timeout: int = 120) -> Dict[str, Any]:
+    """Fetch each source (a Gleitzeit file), verify the staged bytes, then the
+    writer (Python: `inputs` and the staged files -> `result`, the contract)."""
+    if not source_url or source_url.endswith("/"):
+        raise ExecutionError(f"source_url is the endpoint's base, without a trailing slash: {source_url!r}")
+    fetch = [m["task"] for m in manifest]
+    files = [m["file"] for m in manifest]
+    tasks: List[Dict[str, Any]] = [
+        {"name": m["task"], "type": "http",
+         "params": {"url": f"{source_url}/v1/sources/{m['digest']}", "save_as": m["file"].split("/", 1)[1]}}
+        for m in manifest]
+    if manifest:
+        tasks.append({"name": VERIFY_TASK, "type": "python", "depends_on": list(fetch), "timeout": 60,
+                      "params": {"files": list(files), "inputs": {"expected": {m["file"]: m["digest"] for m in manifest}},
+                                 "code": VERIFY_CODE}})
+    writer: Dict[str, Any] = {"name": RESULT_TASK, "type": "python", "timeout": timeout,
+                              "params": {"inputs": inputs, "code": writer_code}}
+    if manifest:
+        writer["depends_on"] = [VERIFY_TASK] + list(fetch)
+        writer["params"]["files"] = list(files)              # each task its own list
+    tasks.append(writer)
+    return {"name": name, "description": f"Satzbau draft of {inputs['document']}/{inputs['block']}", "tasks": tasks}
 
 
 # ------------------------------------------------------------------ result -> patch
@@ -171,8 +232,13 @@ def to_patch(state: DocState, base: str, draft: Draft, execution: ExecutionRef,
 class GleitzeitAdapter:
     """Satzbau's use of a Gleitzeit server (a `GleitzeitClient`, connected)."""
 
-    def __init__(self, client, labels: Tuple[str, ...] = ("satzbau",), wait_timeout: float = 300):
+    def __init__(self, client, labels: Tuple[str, ...] = ("satzbau",), wait_timeout: float = 300,
+                 source_url: Optional[str] = None):
+        """`source_url`: Satzbau's source endpoint as Gleitzeit's workers reach
+        it - stable per installation (it is part of the recorded inputs: a
+        changed host or port makes a replay run again)."""
         self.client = client
+        self.source_url = source_url
         self.labels = list(labels)
         self.wait_timeout = wait_timeout
 
@@ -225,17 +291,64 @@ class GleitzeitAdapter:
                            attempt=int(done[-1]["attempt"]), result_digest=canonical.digest(value))
         return value, ref
 
-    async def propose_run(self, doc: Document, run_id: str, base: str, sources: SourceStore,
-                          source_names: Mapping[str, str], actor_id: str = "satzbau-writer",
-                          reason: Optional[str] = None, task_key: str = RESULT_TASK) -> Proposal:
-        """The proposal of a finished run's draft - one per attempt."""
+    async def _recorded_checks(self, doc: Document, ref: ExecutionRef, draft: "Draft",
+                               sources: SourceStore) -> Tuple[str, Dict[str, str]]:
+        """What the run recorded, checked before a proposal: the producing
+        attempt's inputs (document, base, block, source manifest), the files
+        staged for it (exactly the manifest's, by digest), the verification
+        task, the sources in Satzbau's store. (base, {digest: name})."""
+        run = ref.run_id
+        attempts = await self.client.get_task_attempts(ref.task_id)
+        recorded = ((attempts.get("input") or {}).get("inputs")) or {}
+        base = recorded.get("base")
+        if not isinstance(base, str) or base not in doc.log(MAIN):
+            raise ContractError(f"run {run}: its recorded base {base!r} is not a revision of this document")
+        state = state_at(doc, base)
+        if recorded.get("document") != state.document["id"]:
+            raise ContractError(f"run {run} drafted document {recorded.get('document')!r}, not {state.document['id']!r}")
+        if recorded.get("block") != draft.block:
+            raise ContractError(f"run {run} was asked for block {recorded.get('block')!r}, its draft is for {draft.block!r}")
+        manifest = recorded.get("sources") or []
+        expected = {m["file"]: m["digest"] for m in manifest}
+        if len(expected) != len(manifest) or len({m["digest"] for m in manifest}) != len(manifest):
+            raise ContractError(f"run {run}: its source manifest repeats a file or a source")
+        tasks = {t.get("name"): t for t in await self.client.get_workflow_tasks(run)}
+        staged = json.loads((tasks.get(ref.task_key) or {}).get("input_files") or "[]")
+        provided = {f"{x['task']}/{x['name']}": x["sha256"] for x in staged}
+        if provided != expected:
+            raise ContractError(f"run {run}: the files provided to the writer {sorted(provided.items())} "
+                                f"are not the declared sources {sorted(expected.items())}")
+        if manifest:
+            verify = tasks.get(VERIFY_TASK) or {}
+            if verify.get("status") != "completed" or verify.get("result") != expected:
+                raise ContractError(f"run {run}: the sources were not verified in the run")
+        names = {}
+        for m in manifest:
+            if m["digest"] not in state.sources:
+                raise ContractError(f"run {run}: source {m['digest']} is not a source of the document at its base")
+            try:
+                sources.get(m["digest"])                    # in Satzbau's store, bytes matching
+            except Exception as e:
+                raise ContractError(f"run {run}: source {m['digest']} is not available to Satzbau: {e}") from None
+            names[m["digest"]] = m.get("name") or state.sources[m["digest"]].get("name", "")
+        cited = {e.source for c in draft.claims for e in c.evidence}
+        if not cited <= set(names):
+            raise ContractError(f"run {run}: evidence cites sources it was not given: {sorted(cited - set(names))}")
+        return base, names
+
+    async def propose_run(self, doc: Document, run_id: str, sources: SourceStore,
+                          actor_id: str = "satzbau-writer", reason: Optional[str] = None,
+                          task_key: str = RESULT_TASK) -> Proposal:
+        """The proposal of a finished run's draft - one per attempt. Its base,
+        block and sources come from the run's records, checked first."""
         value, ref = await self.attempt_result(run_id, task_key)
         try:
             draft = Draft.model_validate(value)
         except ValidationError as e:
             raise ContractError(f"run {run_id}: the result is not a draft: {e}") from None
+        base, names = await self._recorded_checks(doc, ref, draft, sources)
         state = state_at(doc, base)
-        patch = to_patch(state, base, draft, ref, source_names, actor_id,
+        patch = to_patch(state, base, draft, ref, names, actor_id,
                          reason or f"Draft of {draft.block} (run {run_id})")
         try:
             apply(state, patch, lambda d: sources.get(d).decode("utf-8"))
@@ -243,16 +356,23 @@ class GleitzeitAdapter:
             raise ContractError(f"run {run_id}: the draft does not apply: {e}") from None
         return decisions.propose(doc, patch, sources)
 
+    def _source_url(self) -> str:
+        if not self.source_url:
+            raise ExecutionError("no source_url: where Gleitzeit reaches Satzbau's source endpoint")
+        return self.source_url
+
     async def draft(self, doc: Document, block_key: str, sources: SourceStore, source_digests: List[str],
                     writer_code: str, instruction: str = "", actor_id: str = "satzbau-writer") -> Proposal:
         """Run a draft of a block against the head and propose it."""
         base = decisions.head(doc)
         state = state_at(doc, base)
-        texts = {d: sources.get(d).decode("utf-8") for d in source_digests}
-        definition = draft_definition(draft_inputs(state, base, block_key, texts, instruction), writer_code)
+        manifest = source_manifest(state, source_digests)
+        for m in manifest:
+            sources.get(m["digest"])                        # Satzbau has it, bytes matching - before any run
+        definition = draft_definition(draft_inputs(state, base, block_key, manifest, instruction), manifest,
+                                      writer_code, self._source_url())
         run_id = await self.submit(definition, state.document["id"])
-        names = {d: state.sources.get(d, {}).get("name") or d[:15] for d in source_digests}
-        return await self.propose_run(doc, run_id, base, sources, names, actor_id)
+        return await self.propose_run(doc, run_id, sources, actor_id)
 
     async def regenerate(self, doc: Document, run_id: str, sources: SourceStore,
                          instruction: Optional[str] = None, actor_id: str = "satzbau-writer",
@@ -265,20 +385,21 @@ class GleitzeitAdapter:
         if task is None:
             raise ExecutionError(f"run {run_id} is not a Satzbau draft")
         old = (await self.client.get_task_attempts(task["task_id"]))["input"]
+        old_inputs = old["inputs"]
         base = decisions.head(doc)
         state = state_at(doc, base)
-        old_inputs = old["inputs"]
-        digests = source_digests if source_digests is not None else [s["digest"] for s in old_inputs["sources"]]
-        texts = {d: sources.get(d).decode("utf-8") for d in digests}
-        inputs = draft_inputs(state, base, old_inputs["block"], texts,
+        digests = source_digests if source_digests is not None else [m["digest"] for m in old_inputs["sources"]]
+        manifest = source_manifest(state, digests)
+        for m in manifest:
+            sources.get(m["digest"])
+        inputs = draft_inputs(state, base, old_inputs["block"], manifest,
                               old_inputs["instruction"] if instruction is None else instruction)
-        definition = draft_definition(inputs, old["code"])
+        definition = draft_definition(inputs, manifest, old["code"], self._source_url())
         check_definition(definition)
         replay = await self.client.replay_workflow(run_id, workflow=definition)
         new_run = replay["workflow_id"]
         await self._finished(new_run)
-        names = {d: state.sources.get(d, {}).get("name") or d[:15] for d in digests}
-        return await self.propose_run(doc, new_run, base, sources, names, actor_id,
+        return await self.propose_run(doc, new_run, sources, actor_id,
                                       reason=f"Regenerated {old_inputs['block']} (replay of {run_id} as {new_run})")
 
     async def execution_status(self, ref: Mapping[str, Any]) -> str:

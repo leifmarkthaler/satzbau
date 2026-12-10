@@ -23,7 +23,7 @@ def test_discharge_course_end_to_end(gleitzeit_server, tmp_path):
 
     async def go():
         async with GleitzeitClient(url, api_key=token) as client:
-            return await example.run(tmp_path / "work", client)
+            return await example.run(tmp_path / "work", client, sources_host="host.docker.internal")
     out = asyncio.run(go())
 
     edit = out["after_edit"]

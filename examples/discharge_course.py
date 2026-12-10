@@ -6,12 +6,15 @@ letter and the example doubles as a test (tests/test_example.py).
 
     python examples/discharge_course.py [WORKDIR]
     # Gleitzeit: GLEITZEIT_API_URL (default http://127.0.0.1:8000), GLEITZEIT_API_TOKEN
+    # how its workers reach this machine: SATZBAU_SOURCES_HOST (default 127.0.0.1;
+    # host.docker.internal for a Gleitzeit in Docker Desktop)
 
 The story:
  1. Two sources - a nursing report and a lab report - go into the source store.
  2. A physician creates the letter and its block "clinical_course".
- 3. A draft runs in Gleitzeit: one run, its inputs declared in its definition.
-    Its result becomes a proposal - text, claims, evidence quotes, bindings.
+ 3. A draft runs in Gleitzeit: its sources are fetched from Satzbau's source
+    endpoint by digest and become Gleitzeit files, verified before the writer
+    starts; its result becomes a proposal - text, claims, evidence quotes, bindings.
  4. The physician accepts it, then edits one detail by hand: authorship is
     now part agent, part human; the binding in the edited sentence is stale.
  5. The trace answers what the text says, who wrote which part, which claims
@@ -40,6 +43,7 @@ from satzbau.execution import GleitzeitAdapter
 from satzbau.model import Actor, text_hash
 from satzbau.patch import Patch
 from satzbau.reviews import check_evidence, review
+from satzbau.sources_server import create_app, serve_in_thread
 from satzbau.store import SourceStore
 from satzbau.trace import inventory, trace
 
@@ -53,7 +57,7 @@ LAB = "Laborbefund P-0001 (fiktiv): CRP am 3. postoperativen Tag 12 mg/l, rückl
 
 # The writer: a sentence and a claim for each fact it finds in the sources.
 WRITER = '''
-import re
+import os, re
 text, claims = [], []
 
 def add(sentence, statement, source, quote, qualifiers):
@@ -62,14 +66,16 @@ def add(sentence, statement, source, quote, qualifiers):
                    "evidence": [{"source": source["digest"], "quote": quote}]})
 
 for s in inputs["sources"]:
-    m = re.search(r"Erstmobilisation am (\\d+)\\. postoperativen Tag", s["text"])
+    with open(os.path.join(input_dir, s["file"]), encoding="utf-8") as f:    # the staged Gleitzeit file
+        content = f.read()
+    m = re.search(r"Erstmobilisation am (\\d+)\\. postoperativen Tag", content)
     if m:
         day = int(m.group(1))
         add(f"Die Erstmobilisation erfolgte am {day}. postoperativen Tag.",
             f"Erstmobilisation am {day}. postoperativen Tag", s, m.group(0), {"day": day})
-    if "Wunde reizlos" in s["text"]:
+    if "Wunde reizlos" in content:
         add("Die Wunde war reizlos.", "Wunde reizlos", s, "Wunde reizlos", {})
-    m = re.search(r"CRP am (\\d+)\\. postoperativen Tag (\\d+) mg/l, rückläufig", s["text"])
+    m = re.search(r"CRP am (\\d+)\\. postoperativen Tag (\\d+) mg/l, rückläufig", content)
     if m:
         add(f"Das CRP war rückläufig ({m.group(2)} mg/l).", f"CRP rückläufig, {m.group(2)} mg/l am Tag {m.group(1)}",
             s, m.group(0), {"crp_mg_l": int(m.group(2)), "day": int(m.group(1))})
@@ -85,11 +91,24 @@ def _patch(pid: str, base: str, ops, actor: Actor = PHYSICIAN, reason: str = "")
                                  "reason": reason or pid, "operations": ops})
 
 
-async def run(workdir: Path, client) -> Dict[str, Any]:
-    """The whole story; a summary of what happened."""
+async def run(workdir: Path, client, sources_host: str = "127.0.0.1") -> Dict[str, Any]:
+    """The whole story; a summary of what happened. Satzbau's source endpoint
+    is served on this machine (development mode, synthetic data);
+    `sources_host` is how Gleitzeit's workers reach it (host.docker.internal
+    for a Gleitzeit in Docker Desktop)."""
     workdir.mkdir(parents=True, exist_ok=True)
-    gz = GleitzeitAdapter(client, labels=("satzbau", "example"))
     sources = SourceStore(workdir / "sources")
+    endpoint = serve_in_thread(create_app(sources, media_types=lambda d: "text/plain",
+                                          development_unauthenticated=True))
+    try:
+        gz = GleitzeitAdapter(client, labels=("satzbau", "example"),
+                              source_url=f"http://{sources_host}:{endpoint.port}")
+        return await _story(workdir, gz, sources)
+    finally:
+        endpoint.stop()
+
+
+async def _story(workdir: Path, gz: GleitzeitAdapter, sources: SourceStore) -> Dict[str, Any]:
     nursing, lab = sources.put(NURSING.encode()), sources.put(LAB.encode())
     out: Dict[str, Any] = {}
 
@@ -186,7 +205,7 @@ async def main(workdir: Path) -> None:
     from gleitzeit.client import GleitzeitClient
     url = os.environ.get("GLEITZEIT_API_URL", "http://127.0.0.1:8000")
     async with GleitzeitClient(url, api_key=os.environ.get("GLEITZEIT_API_TOKEN")) as client:
-        out = await run(workdir, client)
+        out = await run(workdir, client, os.environ.get("SATZBAU_SOURCES_HOST", "127.0.0.1"))
     t = out.pop("final_trace")
     print(json.dumps(out, indent=2, ensure_ascii=False))
     print("\nFinal text:", t["text"])
